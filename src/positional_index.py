@@ -11,6 +11,9 @@ os.environ["PYSPARK_DRIVER_PYTHON"] = sys.executable
 
 from pyspark.sql import SparkSession
 
+#Function :build_positional_index()
+#INput: dataset_folder
+#Output: positional index dictionary
 
 def build_positional_index(dataset_folder):
 
