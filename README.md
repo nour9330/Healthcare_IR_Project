@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 
 # Information Retrieval Project
 
@@ -32,3 +33,4 @@ Healthcare
 4. Member 4 - Phrase Queries
 5. Member 5 - Similarity & Ranking
 6. Member 6 - Boolean Queries & Integration
+=======
