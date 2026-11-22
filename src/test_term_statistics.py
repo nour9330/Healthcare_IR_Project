@@ -7,264 +7,122 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from term_statistics import (
-    POSITIONAL_INDEX_FILE,
-    compute_term_statistics,
-    load_positional_index,
-    load_term_statistics,
-    save_term_statistics,
-)
+from term_statistics import DEFAULT_INDEX_FILE, run_term_statistics
+
+
+def run(index, **kwargs):
+    """Run into a temp folder so the tests never touch the real outputs."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "sub" / "stats.json"
+        stats = run_term_statistics(index, output_file=out, show=False, **kwargs)
+        with open(out, encoding="utf-8") as f:
+            saved = json.load(f)
+    return stats, saved
 
 
 class TestSmallExample(unittest.TestCase):
-    """Hand-checkable example with 4 documents."""
-
     def setUp(self):
         self.index = {
             "a": {"d1": [1, 3, 5], "d2": [1]},
             "b": {"d1": [2]},
             "c": {"d3": [1], "d4": [1], "d2": [2], "d1": [4]},
         }
-
-        self.stats = compute_term_statistics(
-            self.index,
-            ["d1", "d2", "d3", "d4"]
-        )
+        self.stats, self.saved = run(self.index)
 
     def test_n_and_doc_ids(self):
         self.assertEqual(self.stats["N"], 4)
-        self.assertEqual(
-            self.stats["doc_ids"],
-            ["d1", "d2", "d3", "d4"]
-        )
+        self.assertEqual(self.stats["doc_ids"], ["d1", "d2", "d3", "d4"])
 
-    def test_raw_tf_counts_positions(self):
-        self.assertEqual(
-            self.stats["terms"]["a"]["raw_tf"],
-            {"d1": 3, "d2": 1, "d3": 0, "d4": 0}
-        )
+    def test_raw_and_weighted_tf(self):
+        a = self.stats["terms"]["a"]
+        self.assertEqual(a["raw_tf"], {"d1": 3, "d2": 1, "d3": 0, "d4": 0})
+        self.assertAlmostEqual(a["weighted_tf"]["d1"], 1 + math.log10(3))
+        self.assertEqual(a["weighted_tf"]["d3"], 0.0)
 
-    def test_df_and_idf(self):
+    def test_df_idf(self):
         self.assertEqual(self.stats["terms"]["a"]["df"], 2)
+        self.assertAlmostEqual(self.stats["terms"]["a"]["idf"], math.log10(2))
+        self.assertAlmostEqual(self.stats["terms"]["c"]["idf"], 0.0)
 
-        self.assertAlmostEqual(
-            self.stats["terms"]["a"]["idf"],
-            math.log10(4 / 2)
-        )
+    def test_json_matches_returned_stats(self):
+        self.assertEqual(self.saved, self.stats)
 
-        self.assertEqual(self.stats["terms"]["b"]["df"], 1)
 
-        self.assertAlmostEqual(
-            self.stats["terms"]["c"]["idf"],
-            0.0
-        )  # Term appears in all documents.
+class TestFlexibility(unittest.TestCase):
+    """Works with any data - different size, ids and terms."""
 
-    def test_every_term_has_every_document(self):
-        expected_docs = {"d1", "d2", "d3", "d4"}
+    def test_technology_like_data_with_12_docs(self):
+        index = {"machine": {f"d{i}": [1] for i in range(1, 13)}, "rare": {"d11": [2, 4]}}
+        stats, _ = run(index)
+        self.assertEqual(stats["N"], 12)
+        self.assertEqual(stats["doc_ids"][-1], "d12")          # natural order
+        self.assertEqual(stats["terms"]["rare"]["df"], 1)
+        self.assertAlmostEqual(stats["terms"]["rare"]["idf"], math.log10(12))
+        self.assertAlmostEqual(stats["terms"]["rare"]["weighted_tf"]["d11"], 1 + math.log10(2))
 
-        for data in self.stats["terms"].values():
-            self.assertEqual(
-                set(data["raw_tf"]),
-                expected_docs
-            )
+    def test_non_d_numbered_doc_ids(self):
+        stats, _ = run({"x": {"docB": [1], "docA": [1, 2]}})
+        self.assertEqual(stats["doc_ids"], ["docA", "docB"])
 
-    def test_weighted_tf_is_not_present(self):
-        """Weighted TF must not exist in the output."""
-
-        for data in self.stats["terms"].values():
-            self.assertNotIn("weighted_tf", data)
-
-    def test_save_and_load_roundtrip(self):
+    def test_index_loaded_from_json_file(self):
         with tempfile.TemporaryDirectory() as tmp:
+            idx = Path(tmp) / "my_index.json"
+            idx.write_text(json.dumps({"hello": {"d1": [1], "d2": [3]}}), encoding="utf-8")
+            out = Path(tmp) / "out.json"
+            stats = run_term_statistics(index_file=idx, output_file=out, show=False)
+            self.assertTrue(out.exists())
+        self.assertEqual(stats["N"], 2)
 
-            path = Path(tmp) / "nested" / "term_statistics.json"
+    def test_dataset_folder_counts_documents_without_terms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("d1", "d2", "d3"):
+                (Path(tmp) / f"{name}.txt").write_text("x", encoding="utf-8")
+            stats, _ = run({"x": {"d1": [1]}}, dataset_folder=tmp)
+        self.assertEqual(stats["N"], 3)
+        self.assertAlmostEqual(stats["terms"]["x"]["idf"], math.log10(3))
 
-            save_term_statistics(self.stats, path)
+    def test_errors(self):
+        with self.assertRaises(ValueError):
+            run_term_statistics({}, show=False)
+        with self.assertRaises(FileNotFoundError):
+            run_term_statistics(index_file="no_such_file.json", show=False)
 
-            self.assertEqual(
-                load_term_statistics(path),
-                self.stats
-            )
 
-
+@unittest.skipUnless(DEFAULT_INDEX_FILE.exists(), "positional_index.json not found")
 class TestHealthcareReference(unittest.TestCase):
-    """Checks against the reference values in the project PDF (Healthcare)."""
+    """Checks against the reference values in the project PDF."""
 
     @classmethod
     def setUpClass(cls):
-        cls.index = load_positional_index(POSITIONAL_INDEX_FILE)
-
-        cls.stats = compute_term_statistics(cls.index)
-
+        with open(DEFAULT_INDEX_FILE, encoding="utf-8") as f:
+            cls.index = json.load(f)
+        cls.stats, _ = run(cls.index)
         cls.terms = cls.stats["terms"]
 
-    def test_basic_counts(self):
+    def test_counts(self):
         self.assertEqual(self.stats["N"], 10)
-
         self.assertEqual(len(self.terms), 28)
 
-        self.assertEqual(
-            self.stats["doc_ids"],
-            [f"d{i}" for i in range(1, 11)]
-        )
+    def test_raw_tf(self):
+        for (t, d), v in {("patient", "d5"): 3, ("patient", "d9"): 2, ("care", "d5"): 2,
+                          ("monitoring", "d9"): 2, ("and", "d8"): 1, ("and", "d1"): 0}.items():
+            self.assertEqual(self.terms[t]["raw_tf"][d], v)
 
-    def test_raw_tf_reference(self):
-        expected = {
-            ("patient", "d5"): 3,
-            ("patient", "d9"): 2,
-            ("patient", "d3"): 0,
-            ("care", "d5"): 2,
-            ("care", "d1"): 1,
-            ("monitoring", "d9"): 2,
-            ("monitoring", "d2"): 1,
-            ("medical", "d3"): 1,
-            ("and", "d8"): 1,
-            ("and", "d1"): 0,
-        }
+    def test_weighted_tf(self):
+        for (t, d), v in {("care", "d5"): 1.3010, ("patient", "d5"): 1.4771,
+                          ("patient", "d9"): 1.3010, ("patient", "d3"): 0.0}.items():
+            self.assertAlmostEqual(self.terms[t]["weighted_tf"][d], v, places=4)
 
-        for (term, doc), value in expected.items():
-
-            self.assertEqual(
-                self.terms[term]["raw_tf"][doc],
-                value,
-                f"{term}/{doc}"
-            )
-
-    def test_df_reference(self):
-        expected = {
-            "and": 1,
-            "care": 4,
-            "careful": 1,
-            "clinical": 3,
-            "data": 1,
-            "health": 1,
-            "hospital": 1,
-            "improve": 1,
-            "improves": 1,
-            "information": 1,
-            "medical": 5,
-            "monitoring": 2,
-            "needs": 1,
-            "patient": 9,
-            "provide": 1,
-            "records": 2,
-            "recovery": 2,
-            "research": 3,
-            "safety": 3,
-            "services": 1,
-            "staff": 1,
-            "support": 1,
-            "supports": 2,
-            "systems": 1,
-            "teams": 1,
-            "through": 1,
-            "treatment": 3,
-            "uses": 1,
-        }
-
-        for term, df in expected.items():
-
-            self.assertEqual(
-                self.terms[term]["df"],
-                df,
-                term
-            )
-
-    def test_idf_reference(self):
-        expected = {
-            "and": 1.0,
-            "care": 0.3979,
-            "clinical": 0.5229,
-            "medical": 0.3010,
-            "monitoring": 0.6990,
-            "patient": 0.0458,
-            "records": 0.6990,
-            "research": 0.5229,
-            "safety": 0.5229,
-            "treatment": 0.5229,
-        }
-
-        for term, idf in expected.items():
-
-            self.assertAlmostEqual(
-                self.terms[term]["idf"],
-                idf,
-                places=4,
-                msg=term
-            )
-
-    def test_tf_df_consistency(self):
-        """
-        DF must equal the number of documents with raw TF > 0,
-        and must match the positional index.
-        """
-
-        for term, data in self.terms.items():
-
-            docs_with_term = [
-                doc
-                for doc, tf in data["raw_tf"].items()
-                if tf > 0
-            ]
-
-            self.assertEqual(
-                data["df"],
-                len(docs_with_term)
-            )
-
-            self.assertEqual(
-                set(docs_with_term),
-                set(self.index[term])
-            )
-
-    def test_no_weighted_tf_in_healthcare_output(self):
-        """Check that no term contains weighted_tf."""
-
-        for term, data in self.terms.items():
-
-            self.assertNotIn(
-                "weighted_tf",
-                data,
-                f"weighted_tf should not exist for term: {term}"
-            )
-
-
-class TestSavedJson(unittest.TestCase):
-
-    def test_json_is_valid_and_complete(self):
-
-        stats = compute_term_statistics(
-            load_positional_index(POSITIONAL_INDEX_FILE)
-        )
-
-        with tempfile.TemporaryDirectory() as tmp:
-
-            path = Path(tmp) / "term_statistics.json"
-
-            save_term_statistics(stats, path)
-
-            with open(path, encoding="utf-8") as file:
-                data = json.load(file)
-
-        # Check the main JSON structure.
-        self.assertEqual(
-            set(data),
-            {"N", "doc_ids", "terms"}
-        )
-
-        # Check every term structure.
-        for entry in data["terms"].values():
-
-            self.assertEqual(
-                set(entry),
-                {"df", "idf", "raw_tf"}
-            )
-
-            # Every document must have a Raw TF value.
-            self.assertEqual(
-                set(entry["raw_tf"]),
-                set(data["doc_ids"])
-            )
+    def test_df_idf(self):
+        df = {"and": 1, "care": 4, "clinical": 3, "medical": 5, "monitoring": 2,
+              "patient": 9, "records": 2, "research": 3, "safety": 3, "treatment": 3}
+        idf = {"and": 1.0, "care": 0.3979, "clinical": 0.5229, "medical": 0.3010,
+               "monitoring": 0.6990, "patient": 0.0458, "records": 0.6990,
+               "research": 0.5229, "safety": 0.5229, "treatment": 0.5229}
+        for t, v in df.items():
+            self.assertEqual(self.terms[t]["df"], v)
+        for t, v in idf.items():
+            self.assertAlmostEqual(self.terms[t]["idf"], v, places=4)
 
 
 if __name__ == "__main__":

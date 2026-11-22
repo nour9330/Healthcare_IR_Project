@@ -1,366 +1,170 @@
 """
 term_statistics.py
 ------------------
-Member 2 - Raw TF, DF, IDF
+Member 2 - TF, DF, IDF
 
-Input : outputs/positional_index.json
-        (produced by Part A - positional_index.py)
+Everything is inside ONE function:  run_term_statistics(...)
 
-Output: outputs/term_statistics.json
-        (consumed by the next project member)
+    from term_statistics import run_term_statistics
+    stats = run_term_statistics(positional_index)        # in main.py
+
+The function works with ANY dataset (any number of documents / any terms):
+nothing is hard-coded - N, document IDs and terms are all taken from the
+positional index that is passed in, and term_statistics.json is generated
+from that data every time it runs.
 
 Formulas (log base 10):
-    Raw TF = number of positions of the term in the document
-    DF     = number of documents containing the term
-    IDF    = log10(N / DF), where N = total number of documents
+    Raw TF      = number of positions of the term in the document
+    Weighted TF = 1 + log10(raw TF)  if raw TF > 0, else 0
+    DF          = number of documents containing the term
+    IDF         = log10(N / DF)
 
-Structure of term_statistics.json:
+Structure of the output JSON:
 {
     "N": 10,
-    "doc_ids": ["d1", "d2", ..., "d10"],
+    "doc_ids": ["d1", ..., "d10"],
     "terms": {
         "care": {
             "df": 4,
-            "idf": 0.39794...,
-            "raw_tf": {
-                "d1": 1,
-                "d2": 0,
-                ...
-                "d10": 0
-            }
-        },
-        ...
+            "idf": 0.3979...,
+            "raw_tf":      {"d1": 1, "d2": 0, ...},
+            "weighted_tf": {"d1": 1.0, "d2": 0.0, ...}
+        }
     }
 }
-
-Every term has an entry for EVERY document.
-If the term does not exist in a document, its TF = 0.
+Every term has an entry for EVERY document (0 if the term is absent).
 """
 
 import json
 import math
+import re
 from pathlib import Path
 
-
 PROJECT_FOLDER = Path(__file__).resolve().parent.parent
-DATASET_FOLDER = PROJECT_FOLDER / "dataset"
-POSITIONAL_INDEX_FILE = PROJECT_FOLDER / "outputs" / "positional_index.json"
-OUTPUT_FILE = PROJECT_FOLDER / "outputs" / "term_statistics.json"
+DEFAULT_INDEX_FILE = PROJECT_FOLDER / "outputs" / "positional_index.json"
+DEFAULT_OUTPUT_FILE = PROJECT_FOLDER / "outputs" / "term_statistics.json"
 
 
-# ----------------------------------------------------------------------
-# Helpers
-# ----------------------------------------------------------------------
-
-def _doc_sort_key(doc_id):
-    """Sort d1, d2, ..., d10 numerically (not d1, d10, d2)."""
-    return int(doc_id[1:])
-
-
-def load_positional_index(path=POSITIONAL_INDEX_FILE):
-    """Load the positional index JSON created in Part A."""
-
-    path = Path(path)
-
-    if not path.exists():
-        raise FileNotFoundError(
-            f"Positional index not found at {path}. "
-            "Run positional_index.py first."
-        )
-
-    with open(path, "r", encoding="utf-8") as file:
-        return json.load(file)
-
-
-def get_all_doc_ids(positional_index, dataset_folder=DATASET_FOLDER):
+def run_term_statistics(
+    positional_index=None,
+    index_file=None,
+    dataset_folder=None,
+    output_file=None,
+    show=True,
+):
     """
-    Return the sorted list of all document IDs.
+    Compute TF, Weighted TF, DF and IDF, display them, and save them as JSON.
 
-    Uses the dataset folder if available.
-    Otherwise, falls back to the document IDs found in the index.
+    Parameters (all optional)
+    -------------------------
+    positional_index : dict
+        {term: {doc_id: [positions]}} - the output of build_positional_index().
+        If None, it is loaded from `index_file`.
+    index_file : str | Path
+        JSON file of the positional index (used only when positional_index
+        is None). Default: outputs/positional_index.json
+    dataset_folder : str | Path
+        Optional. If given, every *.txt file in it counts as a document, so N
+        is the real number of documents even if a document has no terms.
+        If None, the documents are taken from the positional index itself.
+    output_file : str | Path
+        Where to save the JSON. Default: outputs/term_statistics.json
+    show : bool
+        Print the TF / Weighted TF / DF-IDF tables.
+
+    Returns
+    -------
+    dict : {"N": ..., "doc_ids": [...], "terms": {...}}
     """
 
-    dataset_folder = Path(dataset_folder)
-    doc_ids = set()
+    # ---- 1. Get the positional index (from argument or from JSON file) ----
+    if positional_index is None:
+        index_path = Path(index_file) if index_file else DEFAULT_INDEX_FILE
+        if not index_path.exists():
+            raise FileNotFoundError(
+                f"Positional index not found at {index_path}. "
+                "Run the positional index step first or pass positional_index."
+            )
+        with open(index_path, "r", encoding="utf-8") as file:
+            positional_index = json.load(file)
 
-    if dataset_folder.exists():
-        doc_ids.update(
-            p.stem for p in dataset_folder.glob("*.txt")
-        )
+    if not positional_index:
+        raise ValueError("The positional index is empty.")
 
+    # ---- 2. Collect document IDs (natural order: d1, d2, ..., d10) ----
+    doc_set = set()
     for postings in positional_index.values():
-        doc_ids.update(postings.keys())
+        doc_set.update(postings.keys())
+    if dataset_folder is not None:
+        folder = Path(dataset_folder)
+        if not folder.exists():
+            raise FileNotFoundError(f"Dataset folder not found: {folder}")
+        doc_set.update(p.stem for p in folder.glob("*.txt"))
 
-    return sorted(doc_ids, key=_doc_sort_key)
+    def natural_key(text):
+        return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", text)]
 
-
-# ----------------------------------------------------------------------
-# Core Calculations
-# ----------------------------------------------------------------------
-
-def compute_raw_tf(positional_index, doc_ids):
-    """
-    Calculate Raw TF matrix.
-
-    Raw TF = number of positions of a term in a document.
-
-    Returns:
-        {
-            term: {
-                doc_id: frequency
-            }
-        }
-
-    Missing terms in documents get TF = 0.
-    """
-
-    raw_tf = {}
-
-    for term in sorted(positional_index):
-
-        postings = positional_index[term]
-
-        raw_tf[term] = {
-            doc: len(postings.get(doc, []))
-            for doc in doc_ids
-        }
-
-    return raw_tf
-
-
-def compute_df(raw_tf):
-    """
-    Calculate Document Frequency (DF).
-
-    DF = number of documents containing the term.
-    """
-
-    df = {}
-
-    for term, row in raw_tf.items():
-
-        df[term] = sum(
-            1 for tf in row.values() if tf > 0
-        )
-
-    return df
-
-
-def compute_idf(df, n_docs):
-    """
-    Calculate Inverse Document Frequency (IDF).
-
-    IDF = log10(N / DF)
-    """
-
-    return {
-        term: math.log10(n_docs / document_frequency)
-        for term, document_frequency in df.items()
-    }
-
-
-def compute_term_statistics(positional_index, doc_ids=None):
-    """
-    Main calculation function.
-
-    Takes the positional index dictionary and returns:
-
-    {
-        "N": number_of_documents,
-        "doc_ids": [...],
-        "terms": {
-            term: {
-                "df": ...,
-                "idf": ...,
-                "raw_tf": {...}
-            }
-        }
-    }
-    """
-
-    if doc_ids is None:
-        doc_ids = get_all_doc_ids(positional_index)
-
+    doc_ids = sorted(doc_set, key=natural_key)
     n_docs = len(doc_ids)
 
-    if n_docs == 0:
-        raise ValueError("No documents found.")
-
-    raw_tf = compute_raw_tf(positional_index, doc_ids)
-
-    df = compute_df(raw_tf)
-
-    idf = compute_idf(df, n_docs)
-
+    # ---- 3. Raw TF, Weighted TF, DF, IDF for every term ----
     terms = {}
+    for term in sorted(positional_index):
+        postings = positional_index[term]
 
-    for term in raw_tf:
+        raw_tf = {doc: len(postings.get(doc, [])) for doc in doc_ids}
+        weighted_tf = {
+            doc: (1 + math.log10(tf)) if tf > 0 else 0.0 for doc, tf in raw_tf.items()
+        }
+        df = sum(1 for tf in raw_tf.values() if tf > 0)
+        idf = math.log10(n_docs / df) if df > 0 else 0.0
 
         terms[term] = {
-            "df": df[term],
-            "idf": idf[term],
-            "raw_tf": raw_tf[term]
+            "df": df,
+            "idf": idf,
+            "raw_tf": raw_tf,
+            "weighted_tf": weighted_tf,
         }
 
-    return {
-        "N": n_docs,
-        "doc_ids": doc_ids,
-        "terms": terms
-    }
+    stats = {"N": n_docs, "doc_ids": doc_ids, "terms": terms}
 
+    # ---- 4. Save to JSON (generated from the data given, never static) ----
+    out_path = Path(output_file) if output_file else DEFAULT_OUTPUT_FILE
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as file:
+        json.dump(stats, file, indent=4, ensure_ascii=False)
 
-# ----------------------------------------------------------------------
-# Save / Load
-# ----------------------------------------------------------------------
-
-def save_term_statistics(stats, output_file=OUTPUT_FILE):
-    """Save term statistics to JSON."""
-
-    output_file = Path(output_file)
-
-    output_file.parent.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    with open(output_file, "w", encoding="utf-8") as file:
-
-        json.dump(
-            stats,
-            file,
-            indent=4,
-            ensure_ascii=False
-        )
-
-    return output_file
-
-
-def load_term_statistics(path=OUTPUT_FILE):
-    """Load term_statistics.json for use by other team members."""
-
-    with open(path, "r", encoding="utf-8") as file:
-        return json.load(file)
-
-
-# ----------------------------------------------------------------------
-# Display
-# ----------------------------------------------------------------------
-
-def _print_matrix(title, stats, key, fmt):
-
-    doc_ids = stats["doc_ids"]
-
-    width = max(
-        len(term) for term in stats["terms"]
-    ) + 2
-
-    print(f"\n{title}")
-
-    print("-" * (width + 9 * len(doc_ids)))
-
-    print(
-        "Term".ljust(width)
-        + "".join(doc.rjust(9) for doc in doc_ids)
-    )
-
-    for term, data in stats["terms"].items():
-
-        cells = "".join(
-            fmt(data[key][doc]).rjust(9)
-            for doc in doc_ids
-        )
-
-        print(term.ljust(width) + cells)
-
-
-def display_raw_tf(stats):
-    """Display Raw TF matrix."""
-
-    _print_matrix(
-        "Term Frequency (Raw TF)",
-        stats,
-        "raw_tf",
-        lambda value: str(value)
-    )
-
-
-def display_df_idf(stats):
-    """Display DF and IDF for every term."""
-
-    width = max(
-        len(term) for term in stats["terms"]
-    ) + 2
-
-    print(
-        "\nDocument Frequency (DF) "
-        "and Inverse Document Frequency (IDF)"
-    )
-
-    print(f"N = {stats['N']}")
-
-    print("-" * (width + 24))
-
-    print(
-        "Term".ljust(width)
-        + "DF".rjust(6)
-        + "IDF = log10(N/DF)".rjust(20)
-    )
-
-    for term, data in stats["terms"].items():
-
-        print(
-            term.ljust(width)
-            + str(data["df"]).rjust(6)
-            + f"{data['idf']:.4f}".rjust(20)
-        )
-
-
-def display_all(stats):
-    """Display all calculated statistics."""
-
-    display_raw_tf(stats)
-
-    display_df_idf(stats)
-
-
-# ----------------------------------------------------------------------
-# Entry Point
-# ----------------------------------------------------------------------
-
-def run_term_statistics(positional_index=None, show=True):
-    """
-    Full pipeline for Member 2.
-
-    Steps:
-    1. Load positional index if not provided.
-    2. Calculate Raw TF.
-    3. Calculate DF.
-    4. Calculate IDF.
-    5. Save term_statistics.json.
-    6. Display results if show=True.
-
-    Returns:
-        The complete statistics dictionary.
-    """
-
-    if positional_index is None:
-
-        positional_index = load_positional_index()
-
-    stats = compute_term_statistics(positional_index)
-
-    saved_to = save_term_statistics(stats)
-
+    # ---- 5. Display the results ----
     if show:
-        display_all(stats)
+        name_w = max(len(t) for t in terms) + 2
+        line = "-" * (name_w + 9 * n_docs)
+        header = "Term".ljust(name_w) + "".join(d.rjust(9) for d in doc_ids)
 
-    print(
-        f"\nTerm statistics saved successfully at: {saved_to}"
-    )
+        print("\nTerm Frequency (Raw TF)")
+        print(line)
+        print(header)
+        for term, data in terms.items():
+            print(term.ljust(name_w) + "".join(str(data["raw_tf"][d]).rjust(9) for d in doc_ids))
 
+        print("\nWeighted TF: 1 + log10(TF)")
+        print(line)
+        print(header)
+        for term, data in terms.items():
+            cells = "".join(
+                (f"{data['weighted_tf'][d]:.4f}" if data["weighted_tf"][d] else "0").rjust(9)
+                for d in doc_ids
+            )
+            print(term.ljust(name_w) + cells)
+
+        print(f"\nDocument Frequency (DF) and Inverse Document Frequency (IDF)   [N = {n_docs}]")
+        print("-" * (name_w + 26))
+        print("Term".ljust(name_w) + "DF".rjust(6) + "IDF = log10(N/DF)".rjust(20))
+        for term, data in terms.items():
+            print(term.ljust(name_w) + str(data["df"]).rjust(6) + f"{data['idf']:.4f}".rjust(20))
+
+    print(f"\nTerm statistics saved successfully at: {out_path}")
     return stats
 
 
 if __name__ == "__main__":
-
     run_term_statistics()
