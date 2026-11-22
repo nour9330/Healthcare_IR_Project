@@ -33,11 +33,9 @@ class TestSmallExample(unittest.TestCase):
         self.assertEqual(self.stats["N"], 4)
         self.assertEqual(self.stats["doc_ids"], ["d1", "d2", "d3", "d4"])
 
-    def test_raw_and_weighted_tf(self):
+    def test_raw_tf(self):
         a = self.stats["terms"]["a"]
         self.assertEqual(a["raw_tf"], {"d1": 3, "d2": 1, "d3": 0, "d4": 0})
-        self.assertAlmostEqual(a["weighted_tf"]["d1"], 1 + math.log10(3))
-        self.assertEqual(a["weighted_tf"]["d3"], 0.0)
 
     def test_df_idf(self):
         self.assertEqual(self.stats["terms"]["a"]["df"], 2)
@@ -58,7 +56,7 @@ class TestFlexibility(unittest.TestCase):
         self.assertEqual(stats["doc_ids"][-1], "d12")          # natural order
         self.assertEqual(stats["terms"]["rare"]["df"], 1)
         self.assertAlmostEqual(stats["terms"]["rare"]["idf"], math.log10(12))
-        self.assertAlmostEqual(stats["terms"]["rare"]["weighted_tf"]["d11"], 1 + math.log10(2))
+        self.assertEqual(stats["terms"]["rare"]["raw_tf"]["d11"], 2)
 
     def test_non_d_numbered_doc_ids(self):
         stats, _ = run({"x": {"docB": [1], "docA": [1, 2]}})
@@ -107,11 +105,6 @@ class TestHealthcareReference(unittest.TestCase):
         for (t, d), v in {("patient", "d5"): 3, ("patient", "d9"): 2, ("care", "d5"): 2,
                           ("monitoring", "d9"): 2, ("and", "d8"): 1, ("and", "d1"): 0}.items():
             self.assertEqual(self.terms[t]["raw_tf"][d], v)
-
-    def test_weighted_tf(self):
-        for (t, d), v in {("care", "d5"): 1.3010, ("patient", "d5"): 1.4771,
-                          ("patient", "d9"): 1.3010, ("patient", "d3"): 0.0}.items():
-            self.assertAlmostEqual(self.terms[t]["weighted_tf"][d], v, places=4)
 
     def test_df_idf(self):
         df = {"and": 1, "care": 4, "clinical": 3, "medical": 5, "monitoring": 2,

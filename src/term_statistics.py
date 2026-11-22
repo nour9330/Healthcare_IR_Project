@@ -15,7 +15,6 @@ from that data every time it runs.
 
 Formulas (log base 10):
     Raw TF      = number of positions of the term in the document
-    Weighted TF = 1 + log10(raw TF)  if raw TF > 0, else 0
     DF          = number of documents containing the term
     IDF         = log10(N / DF)
 
@@ -27,8 +26,7 @@ Structure of the output JSON:
         "care": {
             "df": 4,
             "idf": 0.3979...,
-            "raw_tf":      {"d1": 1, "d2": 0, ...},
-            "weighted_tf": {"d1": 1.0, "d2": 0.0, ...}
+            "raw_tf": {"d1": 1, "d2": 0, ...}
         }
     }
 }
@@ -53,7 +51,7 @@ def run_term_statistics(
     show=True,
 ):
     """
-    Compute TF, Weighted TF, DF and IDF, display them, and save them as JSON.
+    Compute TF, DF and IDF, display them, and save them as JSON.
 
     Parameters (all optional)
     -------------------------
@@ -70,7 +68,7 @@ def run_term_statistics(
     output_file : str | Path
         Where to save the JSON. Default: outputs/term_statistics.json
     show : bool
-        Print the TF / Weighted TF / DF-IDF tables.
+        Print the TF / DF-IDF tables.
 
     Returns
     -------
@@ -107,15 +105,12 @@ def run_term_statistics(
     doc_ids = sorted(doc_set, key=natural_key)
     n_docs = len(doc_ids)
 
-    # ---- 3. Raw TF, Weighted TF, DF, IDF for every term ----
+    # ---- 3. Raw TF, DF, IDF for every term ----
     terms = {}
     for term in sorted(positional_index):
         postings = positional_index[term]
 
         raw_tf = {doc: len(postings.get(doc, [])) for doc in doc_ids}
-        weighted_tf = {
-            doc: (1 + math.log10(tf)) if tf > 0 else 0.0 for doc, tf in raw_tf.items()
-        }
         df = sum(1 for tf in raw_tf.values() if tf > 0)
         idf = math.log10(n_docs / df) if df > 0 else 0.0
 
@@ -123,7 +118,6 @@ def run_term_statistics(
             "df": df,
             "idf": idf,
             "raw_tf": raw_tf,
-            "weighted_tf": weighted_tf,
         }
 
     stats = {"N": n_docs, "doc_ids": doc_ids, "terms": terms}
@@ -145,16 +139,6 @@ def run_term_statistics(
         print(header)
         for term, data in terms.items():
             print(term.ljust(name_w) + "".join(str(data["raw_tf"][d]).rjust(9) for d in doc_ids))
-
-        print("\nWeighted TF: 1 + log10(TF)")
-        print(line)
-        print(header)
-        for term, data in terms.items():
-            cells = "".join(
-                (f"{data['weighted_tf'][d]:.4f}" if data["weighted_tf"][d] else "0").rjust(9)
-                for d in doc_ids
-            )
-            print(term.ljust(name_w) + cells)
 
         print(f"\nDocument Frequency (DF) and Inverse Document Frequency (IDF)   [N = {n_docs}]")
         print("-" * (name_w + 26))
