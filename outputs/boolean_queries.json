@@ -1,0 +1,154 @@
+{
+    "N": 10,
+    "doc_ids": [
+        "d1",
+        "d2",
+        "d3",
+        "d4",
+        "d5",
+        "d6",
+        "d7",
+        "d8",
+        "d9",
+        "d10"
+    ],
+    "queries": {
+        "patient care AND medical research": {
+            "query": "patient care AND medical research",
+            "clauses": [
+                {
+                    "operator": null,
+                    "phrase": "patient care",
+                    "matched_documents": [
+                        "d1",
+                        "d5",
+                        "d6"
+                    ]
+                },
+                {
+                    "operator": "AND",
+                    "phrase": "medical research",
+                    "matched_documents": [
+                        "d3",
+                        "d5",
+                        "d8"
+                    ]
+                }
+            ],
+            "positive_query_terms": [
+                "patient",
+                "care",
+                "medical",
+                "research"
+            ],
+            "query_vector": {
+                "patient": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.04575749056067514,
+                    "tfidf": 0.04575749056067514,
+                    "normalized": 0.06318316254856786
+                },
+                "care": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.3979400086720376,
+                    "tfidf": 0.3979400086720376,
+                    "normalized": 0.5494861703389023
+                },
+                "medical": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.3010299956639812,
+                    "tfidf": 0.3010299956639812,
+                    "normalized": 0.4156702414178756
+                },
+                "research": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.5228787452803376,
+                    "tfidf": 0.5228787452803376,
+                    "normalized": 0.7220049078616108
+                }
+            },
+            "query_length": 0.7242038656343311,
+            "matched_documents": [
+                "d5"
+            ],
+            "similarity": {
+                "d5": 0.829602878165854
+            },
+            "ranking": [
+                {
+                    "rank": 1,
+                    "doc_id": "d5",
+                    "similarity": 0.829602878165854
+                }
+            ]
+        },
+        "patient care AND NOT medical research": {
+            "query": "patient care AND NOT medical research",
+            "clauses": [
+                {
+                    "operator": null,
+                    "phrase": "patient care",
+                    "matched_documents": [
+                        "d1",
+                        "d5",
+                        "d6"
+                    ]
+                },
+                {
+                    "operator": "AND NOT",
+                    "phrase": "medical research",
+                    "matched_documents": [
+                        "d3",
+                        "d5",
+                        "d8"
+                    ]
+                }
+            ],
+            "positive_query_terms": [
+                "patient",
+                "care"
+            ],
+            "query_vector": {
+                "patient": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.04575749056067514,
+                    "tfidf": 0.04575749056067514,
+                    "normalized": 0.1142331993114737
+                },
+                "care": {
+                    "query_tf": 1,
+                    "weighted_tf": 1.0,
+                    "idf": 0.3979400086720376,
+                    "tfidf": 0.3979400086720376,
+                    "normalized": 0.9934539627859286
+                }
+            },
+            "query_length": 0.400562103105513,
+            "matched_documents": [
+                "d1",
+                "d6"
+            ],
+            "similarity": {
+                "d1": 1.0,
+                "d6": 0.22531774531943227
+            },
+            "ranking": [
+                {
+                    "rank": 1,
+                    "doc_id": "d1",
+                    "similarity": 1.0
+                },
+                {
+                    "rank": 2,
+                    "doc_id": "d6",
+                    "similarity": 0.22531774531943227
+                }
+            ]
+        }
+    }
+}
