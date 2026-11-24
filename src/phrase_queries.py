@@ -72,3 +72,14 @@ def phrase_search(phrase, positional_index=None):
             }
 
     return results
+   
+if __name__ == "__main__":
+
+    for phrase in ["patient care", "medical research"]:
+        result = phrase_search(phrase)
+
+        print("Query:", phrase)
+        print("Matching Documents:", list(result.keys()))
+        print("Starting Positions:", {doc: data["starting_positions"] for doc, data in result.items()})
+        print("Phrase Token Ranges:", {doc: data["token_ranges"] for doc, data in result.items()})
+        print()
