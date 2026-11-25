@@ -109,15 +109,17 @@ def main():
     display_positional_index(positional_index)
 
     # 2. Term Statistics (TF, DF, IDF)
-    run_term_statistics(
-        positional_index=positional_index,
-        dataset_folder=DATASET_FOLDER,
-        show=True,
-    )
-
+    stats = run_term_statistics(
+    positional_index=positional_index,
+    dataset_folder=DATASET_FOLDER,
+    show=True,
+  )
     # 3. TF-IDF & L2 Normalization
-    tfidf_results = run_clean(run_tfidf_normalization, show=True)
-
+    tfidf_results = run_clean(
+    run_tfidf_normalization,
+    input_file=PROJECT_FOLDER / "outputs" / "term_statistics.json",
+    show=True,
+  )
     # 4. Phrase Matching
     display_phrase_matches(PHRASE_QUERIES, positional_index)
 
