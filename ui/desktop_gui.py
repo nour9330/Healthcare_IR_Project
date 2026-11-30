@@ -329,8 +329,32 @@ class IRDesktopApp:
             # E. Store results
             self.positional_index = index
             self.stats = stats
-            self.tfidf = tfidf
+            self.tfidf = tfidf  
+            print("\n========== DATASET CHECK ==========")
 
+            print("Dataset folder:", self.dataset_folder)
+
+            print("Positional Index documents:",
+                   sorted({
+          doc_id
+          for postings in index.values()
+          for doc_id in postings
+                            }))
+            
+            print("Statistics file:", stats_file.resolve())
+
+            print("Statistics N:", stats["N"])
+            print("Statistics documents:", stats["doc_ids"])
+
+            print("TF-IDF N:", tfidf["N"])
+            print("TF-IDF documents:", tfidf["doc_ids"])
+
+            print("Sample terms:", list(index.keys())[:10])
+
+            print("===================================\n")
+            
+            
+            
             # F. Phrase queries
             phrase_queries = ["patient care", "medical research"]
 
@@ -570,12 +594,25 @@ class IRDesktopApp:
             messagebox.showwarning("Empty query", "Enter a query first.")
             return
 
-        mode = self.query_type.get()
-        if mode != "Term Search":
-         self._set_table_columns(
-           self.query_result_table,
-            ("Document / Result", "Details"))
+        # mode = self.query_type.get()
+        # if mode != "Term Search":
+        #  self._set_table_columns(
+        #    self.query_result_table,
+        #     ("Document / Result", "Details"))
+        # rows = []
+        mode = self.query_type.get() 
         rows = []
+        if mode == "Term Search" or mode == "Phrase Search":
+            self._set_table_columns(
+                self.query_result_table,
+                ("Document ID", "Position(s)")
+            )
+        else:
+            self._set_table_columns(
+                self.query_result_table,
+                ("Section", "Term / Document", "Value", "Details")
+            )
+
 
         try:
             # if mode == "Term Search":
@@ -634,47 +671,214 @@ class IRDesktopApp:
         except Exception as exc:
             messagebox.showerror("Query error", str(exc))
 
+    # def _build_similarity_tab(self):
+    #     card = self._card(self.sim_tab)
+    #     card.pack(fill="both", expand=True)
+    #     ttk.Label(card, text="Similarity Scores & Ranking", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
+    #     ttk.Label(card, text="The assigned phrase and Boolean query results are generated during processing.",
+    #               background=PANEL, foreground=MUTED).pack(anchor="w", pady=(0, 8))
+    #     self.similarity_table = self._make_table(
+    #         card, ("Query / Result", "Details"), (300, 900), height=24
+    #     )
     def _build_similarity_tab(self):
-        card = self._card(self.sim_tab)
-        card.pack(fill="both", expand=True)
-        ttk.Label(card, text="Similarity Scores & Ranking", style="CardTitle.TLabel").pack(anchor="w", pady=(0, 8))
-        ttk.Label(card, text="The assigned phrase and Boolean query results are generated during processing.",
-                  background=PANEL, foreground=MUTED).pack(anchor="w", pady=(0, 8))
-        self.similarity_table = self._make_table(
-            card, ("Query / Result", "Details"), (300, 900), height=24
-        )
+      card = self._card(self.sim_tab)
+      card.pack(fill="both", expand=True)
+
+      ttk.Label(
+        card,
+        text="Similarity Scores & Ranking",
+        style="CardTitle.TLabel"
+             ).pack(anchor="w", pady=(0, 8))
+      ttk.Label(
+        card,
+        text="Query vector, matched documents, similarity scores and ranking.",
+        background=PANEL,
+        foreground=MUTED
+    ).pack(anchor="w", pady=(0, 8))
+      self.similarity_table = self._make_table(
+        card,
+        ("Section", "Term / Document", "Value", "Details"),
+        (220, 250, 220, 500),
+        height=24
+    )
 
     def _generic_rows(self, data):
-        rows = []
-        if isinstance(data, dict):
-            for key, value in data.items():
-                rows.append((key, self._display(value)))
-        elif isinstance(data, list):
-            for i, value in enumerate(data, 1):
-                rows.append((str(i), self._display(value)))
+        rows = []  
+        if not isinstance(data, dict):
+               return [("Result", "", "", self._display(data))]
+        
+        queries = data.get("queries", {})
+        if not queries:
+             return [("Result", "", "", self._display(data))]
+        for query, result in queries.items():
+             rows.append(("QUERY", query, "", "")) 
+             
+             # Query vector length
+             query_length = result.get("query_length", 0)
+
+             rows.append((
+            "Query Vector Length",
+            "",
+            f"{query_length:.6f}",
+            ""
+        ))  # Boolean clauses
+        for clause in result.get("clauses", []):
+            operator = clause.get("operator")
+            phrase = clause.get("phrase", "")
+            matched = clause.get("matched_documents", [])
+
+            clause_name = (
+                f'{operator} "{phrase}"'
+                if operator
+                else f'"{phrase}"'
+            )
+
+            rows.append((
+                "Boolean Clause",
+                clause_name,
+                "",
+                ", ".join(matched) if matched else "No matches"
+            ))
+
+        # Query vector terms
+        query_vector = result.get("query_vector", {})
+
+        if query_vector:
+            rows.append((
+                "QUERY TERMS",
+                "Term",
+                "Weighted TF",
+                "TF-IDF | Normalized"
+            ))
+
+            for term, values in query_vector.items():
+                rows.append((
+                    "Query Term",
+                    term,
+                    f"{values.get('weighted_tf', 0):.4f}",
+                    f"{values.get('tfidf', 0):.4f} | "
+                    f"{values.get('normalized', 0):.4f}"
+                ))
+
+        # Matched documents and similarity ranking
+        ranking = result.get("ranking", [])
+
+        if ranking:
+            rows.append((
+                "MATCHED DOCUMENTS",
+                "Document ID",
+                "Similarity",
+                "Rank"
+            ))
+
+            for item in ranking:
+                rows.append((
+                    "Matched Document",
+                    item.get("doc_id", ""),
+                    f"{item.get('similarity', 0):.4f}",
+                    item.get("rank", "")
+                ))
+
+            ranking_order = " > ".join(
+                item.get("doc_id", "")
+                for item in ranking
+            )
+
+            rows.append((
+                "Ranking",
+                ranking_order,
+                "",
+                "Highest similarity first"
+            ))
+
         else:
-            rows.append(("Result", self._display(data)))
+            rows.append((
+                "Matched Documents",
+                "None",
+                "",
+                "No documents matched"
+            ))
+
+        rows.append(("", "", "", ""))
+        
         return rows
+             
+
+
+
+
+        # if isinstance(data, dict):
+        #     for key, value in data.items():
+        #         rows.append((key, self._display(value)))
+        # elif isinstance(data, list):
+        #     for i, value in enumerate(data, 1):
+        #         rows.append((str(i), self._display(value)))
+        # else:
+        #     rows.append(("Result", self._display(data)))
+        # return rows
 
     def _display_generic_result(self, data, tree):
-        self._fill_table(tree, self._generic_rows(data))
+       self._fill_table(tree, self._generic_rows(data))
 
-    def _populate_similarity(self):
+    # def _populate_similarity(self):
+    #     rows = []
+    #     rows.append(("Phrase Search Results", ""))
+    #     for phrase, matches in self.phrase_results.items():
+    #         rows.append((f'Phrase: "{phrase}"', self._display(matches)))
+
+    #     rows.append(("Phrase Similarity & Ranking", ""))
+    #     if isinstance(self.similarity_results, dict):
+    #         rows.extend(self._generic_rows(self.similarity_results))
+
+    #     rows.append(("Boolean Query Results & Ranking", ""))
+    #     if isinstance(self.boolean_results, dict):
+    #         rows.extend(self._generic_rows(self.boolean_results))
+
+    #     self._fill_table(self.similarity_table, rows)
+       def _populate_similarity(self):
         rows = []
-        rows.append(("Phrase Search Results", ""))
+
+        # Phrase search results
+        rows.append(("PHRASE SEARCH", "", "", ""))
+
         for phrase, matches in self.phrase_results.items():
-            rows.append((f'Phrase: "{phrase}"', self._display(matches)))
+            rows.append(("Phrase", phrase, "", ""))
 
-        rows.append(("Phrase Similarity & Ranking", ""))
-        if isinstance(self.similarity_results, dict):
-            rows.extend(self._generic_rows(self.similarity_results))
+            if matches:
+                for doc_id, info in matches.items():
+                    rows.append((
+                        "Matched Document",
+                        doc_id,
+                        "",
+                        self._display(info)
+                    ))
+            else:
+                rows.append((
+                    "No matches",
+                    "",
+                    "",
+                    "No document contains this phrase"
+                ))
 
-        rows.append(("Boolean Query Results & Ranking", ""))
-        if isinstance(self.boolean_results, dict):
-            rows.extend(self._generic_rows(self.boolean_results))
+        rows.append(("", "", "", ""))
+
+        # Similarity results
+        rows.append(("PHRASE SIMILARITY & RANKING", "", "", ""))
+
+        rows.extend(
+            self._generic_rows(self.similarity_results)
+        )
+
+        rows.append(("", "", "", ""))
+
+        # Boolean results
+        rows.append(("BOOLEAN QUERY RESULTS", "", "", ""))
+
+        rows.extend(
+            self._generic_rows(self.boolean_results)
+        )
 
         self._fill_table(self.similarity_table, rows)
-
 
 if __name__ == "__main__":
     root = tk.Tk()
