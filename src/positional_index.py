@@ -37,9 +37,16 @@ def build_positional_index(dataset_folder):
         sc.setLogLevel("ERROR")
 
         # Read documents
-        documents = sc.wholeTextFiles(
-            str(dataset_path / "*.txt")
-        )
+        # documents = sc.wholeTextFiles(
+        #     str(dataset_path / "*.txt")
+        # )
+        # Read documents safely, even when folder path contains commas
+        documents_data = [
+                  (str(file_path), file_path.read_text(encoding="utf-8"))
+                for file_path in txt_files
+                        ]
+
+        documents = sc.parallelize(documents_data)
 
         # Extract term positions
         def extract_positions(document):
